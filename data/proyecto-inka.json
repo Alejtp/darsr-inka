@@ -1,0 +1,2394 @@
+{
+ "formato": "darsr-inka/1",
+ "meta": {
+  "proyecto": "Migración segura de la plataforma web de Empresa INKA a AWS",
+  "empresa": "Empresa INKA",
+  "asignatura": "Diseño de Arquitectura de Redes Seguras",
+  "unidad": "Unidad 3: Diseño de políticas de seguridad on premise y on cloud",
+  "docente": "Marcos Rodríguez Cerda",
+  "sede": "La Serena",
+  "grupo": "Trabajo individual",
+  "integrantes": [
+   "Alejandro"
+  ],
+  "fecha": "2026-12-02",
+  "url_sistema": "https://darsr-inka.pages.dev",
+  "url_repositorio": "https://github.com/Alejtp/darsr-inka",
+  "url_plataforma": "https://100.25.68.47",
+  "version": "1.0"
+ },
+ "alcance": {
+  "descripcion": "El SGSI de Empresa INKA cubre la plataforma de comercio inka-web (catálogo, carrito, checkout y panel de administración) y su base de datos inka_db, que almacena datos personales de clientes (nombre, RUT, correo, teléfono y dirección). Incluye su operación on premise actual (DMZ 200.100.0.0/29, LAN de usuarios y de servidores) durante la transición y su operación en AWS (región us-east-1, VPC 10.0.0.0/16) como destino.",
+  "incluye": [
+   "Servidor web y servidor de base de datos, on premise y en AWS (EC2 inka-web e inka-db).",
+   "Código fuente de la aplicación inka-web y script de base de datos inka_db.sql.",
+   "Red on premise: router de borde, switch DMZ, VLAN 10, 20, 99 y 100.",
+   "Cuenta AWS, VPC, subredes, Security Groups, EBS, Parameter Store, CloudTrail y Budgets.",
+   "Datos personales de clientes y pedidos (información Confidencial, Ley 21.719).",
+   "Personal que administra la plataforma y el proceso de migración."
+  ],
+  "excluye": [
+   "Seguridad física de los centros de datos de AWS, hardware e hipervisor (responsabilidad de AWS, ver Matriz).",
+   "Servidor de archivos Samba (192.168.20.10) y estaciones de usuarios, salvo como origen de administración.",
+   "Sistemas contables y de terceros no conectados a inka-web."
+  ],
+  "interesados": [
+   "Clientes de Empresa INKA (titulares de datos personales).",
+   "Dirección de Empresa INKA y área de TI.",
+   "AWS como proveedor de servicios en la nube.",
+   "Agencia de Protección de Datos Personales (Ley 21.719) y ANCI (Ley 21.663)."
+  ],
+  "objetivos": [
+   "Eliminar el 100 % de los hallazgos críticos y altos (H-01 a H-12) antes de publicar la plataforma en AWS.",
+   "Mantener la base de datos sin exposición directa a Internet: solo accesible por 3306 desde el Security Group web.",
+   "Cifrar el 100 % de los datos en tránsito (HTTPS TLS 1.2+) y en reposo (volúmenes EBS con KMS).",
+   "Retirar toda credencial del código fuente y gestionarla en Parameter Store (SecureString).",
+   "Registrar el 100 % de las acciones administrativas en la cuenta AWS (CloudTrail) y en la aplicación.",
+   "Verificar los controles de la SoA con pruebas automatizadas (Compliance-as-Code) con resultado CUMPLE antes de cada entrega."
+  ],
+  "lineamientos_acceso": [
+   {
+    "tema": "IAM",
+    "texto": "Toda persona usa una identidad propia; no se comparten cuentas. En AWS se usa el usuario federado voclabs del Learner Lab; en una cuenta propia, usuarios IAM en un grupo con política que exige MFA. Los servidores usan roles de instancia (LabInstanceProfile), nunca llaves de acceso en disco."
+   },
+   {
+    "tema": "Mínimo privilegio",
+    "texto": "Cada identidad recibe solo los permisos que su función requiere: inka_app solo SELECT/INSERT/UPDATE por tabla sobre inka_db desde 10.0.1.%; el rol web solo ssm:GetParameter sobre /inka/db/password; SSH solo desde la IP de administración /32."
+   },
+   {
+    "tema": "MFA obligatorio",
+    "texto": "MFA obligatorio para la cuenta root y todo usuario con acceso a la consola. En AWS Academy la cuenta root es administrada por AWS y no permite activarlo: se registra como riesgo aceptado (AWS-IAM-02) y se compensa con sesiones temporales de 4 horas y CloudTrail."
+   },
+   {
+    "tema": "Criptografía",
+    "texto": "TLS 1.2 o superior para todo tráfico web (HSTS, redirección 301). Volúmenes EBS cifrados con KMS (aws/ebs) y cifrado por defecto activo en la región. Secretos como SecureString (KMS). Contraseñas de la aplicación con password_hash (bcrypt)."
+   },
+   {
+    "tema": "Acceso administrativo",
+    "texto": "El panel admin.php exige inicio de sesión, bloquea tras 5 intentos fallidos en 15 minutos y solo responde desde la IP de administración. La BD solo se administra por SSH con salto desde el servidor web (ProxyJump) y llave privada."
+   }
+  ]
+ },
+ "activos": [
+  {
+   "id": "A-01",
+   "nombre": "Router de borde Cisco",
+   "tipo": "Red",
+   "ambito": "On premise",
+   "zona": "Internet / DMZ / LAN",
+   "ip": "G0/0.99 IP proveedor; G0/0.100 200.100.0.6/29; G0/1 192.168.10.1/24; G0/2 192.168.20.1/24",
+   "servicio": "NAT, gateway de VLAN, DHCP usuarios",
+   "clasificacion": "Interna",
+   "responsable": "Administrador de red"
+  },
+  {
+   "id": "A-02",
+   "nombre": "Enlace ISP",
+   "tipo": "Red",
+   "ambito": "On premise",
+   "zona": "Internet / ISP (VLAN 99)",
+   "ip": "203.0.113.18",
+   "servicio": "Salida WAN",
+   "clasificacion": "Pública",
+   "responsable": "Administrador de red"
+  },
+  {
+   "id": "A-03",
+   "nombre": "Switch DMZ",
+   "tipo": "Red",
+   "ambito": "On premise",
+   "zona": "DMZ",
+   "ip": "-",
+   "servicio": "VLAN 99 y 100, troncal al router",
+   "clasificacion": "Interna",
+   "responsable": "Administrador de red"
+  },
+  {
+   "id": "A-04",
+   "nombre": "Switch VLAN 10",
+   "tipo": "Red",
+   "ambito": "On premise",
+   "zona": "LAN Usuarios",
+   "ip": "-",
+   "servicio": "Puertos de acceso VLAN 10",
+   "clasificacion": "Interna",
+   "responsable": "Administrador de red"
+  },
+  {
+   "id": "A-05",
+   "nombre": "Switch 2 VLAN 20",
+   "tipo": "Red",
+   "ambito": "On premise",
+   "zona": "LAN Servidores",
+   "ip": "-",
+   "servicio": "Puertos de acceso VLAN 20",
+   "clasificacion": "Interna",
+   "responsable": "Administrador de red"
+  },
+  {
+   "id": "A-06",
+   "nombre": "Servidor web on premise",
+   "tipo": "Servidor",
+   "ambito": "On premise",
+   "zona": "DMZ (VLAN 100)",
+   "ip": "200.100.0.1/29",
+   "servicio": "Apache 2.4 + PHP 8.3 (80), SSH (22)",
+   "clasificacion": "Confidencial",
+   "responsable": "Administrador de sistemas"
+  },
+  {
+   "id": "A-07",
+   "nombre": "Servidor de base de datos on premise",
+   "tipo": "Servidor",
+   "ambito": "On premise",
+   "zona": "DMZ (VLAN 100)",
+   "ip": "200.100.0.3/29",
+   "servicio": "MariaDB 10.11 (3306), SSH (22)",
+   "clasificacion": "Confidencial",
+   "responsable": "Administrador de base de datos"
+  },
+  {
+   "id": "A-08",
+   "nombre": "Servidor de archivos",
+   "tipo": "Servidor",
+   "ambito": "On premise",
+   "zona": "LAN Servidores (VLAN 20)",
+   "ip": "192.168.20.10/24",
+   "servicio": "Samba (445), SSH (22)",
+   "clasificacion": "Confidencial",
+   "responsable": "Administrador de sistemas"
+  },
+  {
+   "id": "A-09",
+   "nombre": "Estaciones de trabajo",
+   "tipo": "Endpoint",
+   "ambito": "On premise",
+   "zona": "LAN Usuarios (VLAN 10)",
+   "ip": "192.168.10.0/24 (DHCP)",
+   "servicio": "Clientes y equipo de auditoría",
+   "clasificacion": "Interna",
+   "responsable": "Soporte TI"
+  },
+  {
+   "id": "A-10",
+   "nombre": "Aplicación inka-web",
+   "tipo": "Software",
+   "ambito": "On premise",
+   "zona": "DMZ",
+   "ip": "200.100.0.1",
+   "servicio": "index.php, carrito.php, checkout.php, admin.php, config.php",
+   "clasificacion": "Confidencial",
+   "responsable": "Desarrollador / Administrador de sistemas"
+  },
+  {
+   "id": "A-11",
+   "nombre": "Base de datos inka_db",
+   "tipo": "Información",
+   "ambito": "On premise",
+   "zona": "DMZ",
+   "ip": "200.100.0.3:3306",
+   "servicio": "Tablas productos, clientes (datos personales), pedidos, detalle_pedido",
+   "clasificacion": "Confidencial",
+   "responsable": "Administrador de base de datos"
+  },
+  {
+   "id": "A-12",
+   "nombre": "Credenciales de la aplicación (config.php)",
+   "tipo": "Información",
+   "ambito": "On premise",
+   "zona": "DMZ",
+   "ip": "-",
+   "servicio": "Usuario y clave de BD, admin por defecto",
+   "clasificacion": "Confidencial",
+   "responsable": "Encargado de seguridad"
+  },
+  {
+   "id": "C-01",
+   "nombre": "Cuenta AWS (Learner Lab)",
+   "tipo": "Cuenta cloud",
+   "ambito": "AWS",
+   "zona": "us-east-1",
+   "ip": "Cuenta 2497-6451-6806",
+   "servicio": "Usuario federado voclabs; Budgets; CloudTrail",
+   "clasificacion": "Confidencial",
+   "responsable": "Encargado de seguridad"
+  },
+  {
+   "id": "C-02",
+   "nombre": "VPC inka-vpc",
+   "tipo": "Red",
+   "ambito": "AWS",
+   "zona": "us-east-1",
+   "ip": "10.0.0.0/16 (vpc-04d45165ee86163f5)",
+   "servicio": "Red aislada del proyecto",
+   "clasificacion": "Interna",
+   "responsable": "Administrador de red"
+  },
+  {
+   "id": "C-03",
+   "nombre": "Subred pública inka-subnet-public1-us-east-1a",
+   "tipo": "Red",
+   "ambito": "AWS",
+   "zona": "Subred pública",
+   "ip": "10.0.1.0/24",
+   "servicio": "Ruta 0.0.0.0/0 a inka-igw",
+   "clasificacion": "Interna",
+   "responsable": "Administrador de red"
+  },
+  {
+   "id": "C-04",
+   "nombre": "Subred privada inka-subnet-private1-us-east-1a",
+   "tipo": "Red",
+   "ambito": "AWS",
+   "zona": "Subred privada",
+   "ip": "10.0.2.0/24 (subnet-03d68429ec74b3839)",
+   "servicio": "Sin ruta a Internet; endpoint S3",
+   "clasificacion": "Interna",
+   "responsable": "Administrador de red"
+  },
+  {
+   "id": "C-05",
+   "nombre": "Internet Gateway inka-igw y endpoint inka-vpce-s3",
+   "tipo": "Red",
+   "ambito": "AWS",
+   "zona": "VPC",
+   "ip": "-",
+   "servicio": "Entrada/salida pública y respaldo a S3 sin NAT",
+   "clasificacion": "Interna",
+   "responsable": "Administrador de red"
+  },
+  {
+   "id": "C-06",
+   "nombre": "Security Group inka-sg-web",
+   "tipo": "Control de red",
+   "ambito": "AWS",
+   "zona": "Subred pública",
+   "ip": "sg-097e306deb47f9648",
+   "servicio": "80/443 desde 0.0.0.0/0; 22 desde IP admin /32",
+   "clasificacion": "Interna",
+   "responsable": "Administrador de red"
+  },
+  {
+   "id": "C-07",
+   "nombre": "Security Group inka-sg-db",
+   "tipo": "Control de red",
+   "ambito": "AWS",
+   "zona": "Subred privada",
+   "ip": "sg-0abe1abdb62a172b5",
+   "servicio": "3306 y 22 solo desde inka-sg-web",
+   "clasificacion": "Interna",
+   "responsable": "Administrador de red"
+  },
+  {
+   "id": "C-08",
+   "nombre": "EC2 inka-web",
+   "tipo": "Servidor",
+   "ambito": "AWS",
+   "zona": "Subred pública",
+   "ip": "10.0.1.101 / IP elástica 100.25.68.47 (i-022801c0575d73145)",
+   "servicio": "Apache 2.4 + PHP 8.3 (443, 80 redirige), Ubuntu 24.04 t3.micro",
+   "clasificacion": "Confidencial",
+   "responsable": "Administrador de sistemas"
+  },
+  {
+   "id": "C-09",
+   "nombre": "EC2 inka-db",
+   "tipo": "Servidor",
+   "ambito": "AWS",
+   "zona": "Subred privada",
+   "ip": "10.0.2.10, sin IP pública (i-0e05ecb148df19e58)",
+   "servicio": "MariaDB 10.11 (3306), Ubuntu 24.04 t3.micro",
+   "clasificacion": "Confidencial",
+   "responsable": "Administrador de base de datos"
+  },
+  {
+   "id": "C-10",
+   "nombre": "Volúmenes EBS (2)",
+   "tipo": "Almacenamiento",
+   "ambito": "AWS",
+   "zona": "us-east-1a",
+   "ip": "gp3, cifrados con KMS aws/ebs",
+   "servicio": "Discos raíz de inka-web e inka-db",
+   "clasificacion": "Confidencial",
+   "responsable": "Administrador de sistemas"
+  },
+  {
+   "id": "C-11",
+   "nombre": "Base de datos inka_db (AWS)",
+   "tipo": "Información",
+   "ambito": "AWS",
+   "zona": "Subred privada",
+   "ip": "10.0.2.10:3306",
+   "servicio": "Datos personales de clientes y pedidos; registro_auditoria; administradores",
+   "clasificacion": "Confidencial",
+   "responsable": "Administrador de base de datos"
+  },
+  {
+   "id": "C-12",
+   "nombre": "Parámetro /inka/db/password",
+   "tipo": "Secreto",
+   "ambito": "AWS",
+   "zona": "Parameter Store",
+   "ip": "SecureString (KMS)",
+   "servicio": "Clave de inka_app leída por el rol de inka-web",
+   "clasificacion": "Confidencial",
+   "responsable": "Encargado de seguridad"
+  },
+  {
+   "id": "C-13",
+   "nombre": "CloudTrail inka-trail y bucket de logs",
+   "tipo": "Registro",
+   "ambito": "AWS",
+   "zona": "Multirregión",
+   "ip": "aws-cloudtrail-logs-249764516806-…",
+   "servicio": "Registro de eventos de gestión con validación de integridad",
+   "clasificacion": "Interna",
+   "responsable": "Encargado de seguridad"
+  },
+  {
+   "id": "C-14",
+   "nombre": "AWS Budgets inka-presupuesto",
+   "tipo": "Gobierno",
+   "ambito": "AWS",
+   "zona": "Cuenta",
+   "ip": "1,00 USD",
+   "servicio": "Alerta de costos fuera de capa gratuita",
+   "clasificacion": "Interna",
+   "responsable": "Encargado de seguridad"
+  },
+  {
+   "id": "C-15",
+   "nombre": "Aplicación inka-web corregida",
+   "tipo": "Software",
+   "ambito": "AWS",
+   "zona": "EC2 inka-web",
+   "ip": "/var/www/inka (DocumentRoot public/)",
+   "servicio": "Login, CSRF, sesiones seguras, auditoría",
+   "clasificacion": "Confidencial",
+   "responsable": "Desarrollador / Administrador de sistemas"
+  }
+ ],
+ "hallazgos": [
+  {
+   "id": "H-01",
+   "titulo": "Respaldo de configuración expuesto en la raíz web",
+   "activo": "A-06, A-10",
+   "vector": "Misconfigurations",
+   "severidad": "Crítica",
+   "descripcion": "inka-web/backup/config.php.bak se sirve como texto plano (Apache no interpreta .bak). Contiene la clave de la BD y el administrador por defecto cisco/cisco.",
+   "evidencia": "Código: backup/config.php.bak líneas 5-7: DB_PASS 'Inka2026!', ADMIN_DEFAULT_USER/PASS 'cisco'. Reproducible: curl http://200.100.0.1/backup/config.php.bak",
+   "remediacion": "Carpeta backup/ eliminada; Apache niega *.bak, *.old, *.sql, *.ini, archivos ocultos y /backup/ con Options -Indexes; el instalador aborta si encuentra respaldos.",
+   "evidencia_cierre": "verificar_web.sh: WEB-BAK-* (5 rutas) = 403. Captura 19.",
+   "controles": [
+    "8.9",
+    "8.12",
+    "5.17"
+   ],
+   "estado": "Remediado"
+  },
+  {
+   "id": "H-02",
+   "titulo": "Credenciales en texto plano en el código",
+   "activo": "A-10, A-12",
+   "vector": "Identidad",
+   "severidad": "Alta",
+   "descripcion": "config.php define el usuario y la clave de la base de datos en el código fuente, con la IP de la BD.",
+   "evidencia": "Código: config.php líneas 2-5: DB_HOST '200.100.0.3', DB_USER 'inka_app', DB_PASS 'Inka2026!'.",
+   "remediacion": "Clave nueva aleatoria guardada en Parameter Store /inka/db/password (SecureString, KMS). La EC2 la lee con su rol (LabInstanceProfile) e IMDSv2 hacia /etc/inka/inka.ini (root:www-data 0640). El código no contiene claves.",
+   "evidencia_cierre": "auditoria_aws.sh: AWS-SEC-01 SecureString, AWS-IAM-01 LabInstanceProfile, AWS-EC2-IMDS required. Captura 14.",
+   "controles": [
+    "5.15",
+    "5.17",
+    "8.24",
+    "8.9"
+   ],
+   "estado": "Remediado"
+  },
+  {
+   "id": "H-03",
+   "titulo": "Panel admin.php sin autenticación",
+   "activo": "A-10, A-11",
+   "vector": "Identidad",
+   "severidad": "Crítica",
+   "descripcion": "admin.php consulta y muestra nombre, RUT, correo, teléfono y dirección de todos los clientes sin verificar sesión, y está enlazado en el menú público.",
+   "evidencia": "Código: admin.php líneas 1-10 ejecutan el SELECT con JOIN a clientes sin control de acceso. Reproducible: curl http://200.100.0.1/admin.php devuelve 200 con datos personales.",
+   "remediacion": "Login con password_hash/password_verify, sesión regenerada, expiración 15 min, bloqueo tras 5 intentos, Apache Require ip a la IP de administración y registro de cada consulta en registro_auditoria.",
+   "evidencia_cierre": "verificar_web.sh: WEB-ADMIN = 403 desde IP no autorizada. Capturas 16 y 22.",
+   "controles": [
+    "5.15",
+    "8.3",
+    "8.5",
+    "5.34"
+   ],
+   "estado": "Remediado"
+  },
+  {
+   "id": "H-04",
+   "titulo": "Usuario de BD con privilegios totales desde cualquier origen",
+   "activo": "A-07, A-11",
+   "vector": "Identidad",
+   "severidad": "Crítica",
+   "descripcion": "El script de BD crea inka_app@'%' con GRANT ALL PRIVILEGES ON *.* WITH GRANT OPTION: control total del servidor desde cualquier IP.",
+   "evidencia": "Script: inka_db.sql líneas 60-61. Reproducible: SHOW GRANTS FOR 'inka_app'@'%';",
+   "remediacion": "Se elimina inka_app@'%'. inka_app@'10.0.1.%' recibe permisos tabla por tabla solo sobre inka_db, sin DELETE ni GRANT OPTION; registro_auditoria solo SELECT/INSERT.",
+   "evidencia_cierre": "SHOW GRANTS FOR 'inka_app'@'10.0.1.%' (captura 11).",
+   "controles": [
+    "8.2",
+    "5.18",
+    "5.15"
+   ],
+   "estado": "Remediado"
+  },
+  {
+   "id": "H-05",
+   "titulo": "Base de datos publicada en la DMZ",
+   "activo": "A-07, A-11",
+   "vector": "Exposición de Red",
+   "severidad": "Crítica",
+   "descripcion": "MariaDB escucha en 200.100.0.3:3306, en la misma /29 pública que el servidor web: la BD es alcanzable desde Internet y no hay segmentación entre capas.",
+   "evidencia": "Topología 2.2: Base de datos ens2 200.100.0.3/29 (DMZ, VLAN 100). Reproducible: nmap -p 3306 200.100.0.3",
+   "remediacion": "EC2 inka-db en subred privada 10.0.2.0/24 sin IP pública ni ruta a Internet; inka-sg-db acepta 3306 solo desde inka-sg-web; bind-address a 10.0.2.10.",
+   "evidencia_cierre": "nmap 3306 filtered; RED-3306 cerrado; AWS-RED-01..05, AWS-SG-03/04/06 CUMPLE. Capturas 9, 12, 20 y 21.",
+   "controles": [
+    "8.20",
+    "8.22",
+    "8.27",
+    "8.9"
+   ],
+   "estado": "Remediado"
+  },
+  {
+   "id": "H-06",
+   "titulo": "SSH expuesto en ambos servidores",
+   "activo": "A-06, A-07",
+   "vector": "Exposición de Red",
+   "severidad": "Alta",
+   "descripcion": "El puerto 22 está abierto a Internet en 200.100.0.1 y 200.100.0.3, sin restricción de origen.",
+   "evidencia": "Topología 2.2: SSH (22) en servidor web y BD con IP de la DMZ. Reproducible: nmap -p 22 200.100.0.1 200.100.0.3",
+   "remediacion": "SSH al web solo desde la IP de administración /32 y con llave; a la BD solo por salto desde el web (inka-sg-db 22 desde inka-sg-web).",
+   "evidencia_cierre": "nmap 22 filtered desde Internet; RED-22 cerrado; AWS-SG-02 y AWS-SG-05 CUMPLE. Capturas 6 y 20.",
+   "controles": [
+    "8.20",
+    "8.5",
+    "8.2"
+   ],
+   "estado": "Remediado"
+  },
+  {
+   "id": "H-07",
+   "titulo": "Tráfico sin cifrar (solo HTTP)",
+   "activo": "A-06, A-10",
+   "vector": "Datos en Tránsito/Reposo",
+   "severidad": "Alta",
+   "descripcion": "Apache solo publica el puerto 80: los datos personales del checkout viajan en texto claro.",
+   "evidencia": "Especificación 3.1: protocolo HTTP (puerto 80). Reproducible: curl -I http://200.100.0.1/checkout.php sin redirección.",
+   "remediacion": "HTTPS con TLS 1.2/1.3, redirección 301 de 80 a 443, HSTS, CSP, X-Frame-Options, nosniff, ServerTokens Prod.",
+   "evidencia_cierre": "verificar_web.sh: WEB-REDIR 301, WEB-HSTS, WEB-TLS-OLD rechazada, cabeceras presentes.",
+   "controles": [
+    "8.24",
+    "8.21",
+    "8.26"
+   ],
+   "estado": "Remediado"
+  },
+  {
+   "id": "H-08",
+   "titulo": "Cookie de sesión sin protección",
+   "activo": "A-10",
+   "vector": "Identidad",
+   "severidad": "Media",
+   "descripcion": "session_start() sin Secure, HttpOnly ni SameSite y sin regenerar el ID: la sesión puede robarse o fijarse.",
+   "evidencia": "Código: index.php, carrito.php y checkout.php línea 2: session_start() sin parámetros.",
+   "remediacion": "Cookie con Secure, HttpOnly y SameSite=Strict, use_strict_mode y session_regenerate_id en el login.",
+   "evidencia_cierre": "verificar_web.sh: WEB-COOKIE las-tres.",
+   "controles": [
+    "8.5",
+    "8.26",
+    "8.28"
+   ],
+   "estado": "Remediado"
+  },
+  {
+   "id": "H-09",
+   "titulo": "Formularios sin protección CSRF",
+   "activo": "A-10",
+   "vector": "Misconfigurations",
+   "severidad": "Media",
+   "descripcion": "Los POST de index.php, carrito.php y checkout.php no validan un token: un sitio externo puede forzar compras o cambios del carrito.",
+   "evidencia": "Código: index.php línea 81, carrito.php líneas 95 y 108, checkout.php línea 120: <form method=\"POST\"> sin token.",
+   "remediacion": "Token CSRF por sesión validado en todo POST (agregar, quitar, vaciar, checkout, login, logout); 403 y registro si falta.",
+   "evidencia_cierre": "verificar_web.sh: WEB-CSRF 403.",
+   "controles": [
+    "8.26",
+    "8.28"
+   ],
+   "estado": "Remediado"
+  },
+  {
+   "id": "H-10",
+   "titulo": "Fuga de detalle de errores",
+   "activo": "A-10",
+   "vector": "Misconfigurations",
+   "severidad": "Media",
+   "descripcion": "checkout.php muestra al usuario el mensaje de la excepción de la BD, revelando estructura interna.",
+   "evidencia": "Código: checkout.php línea 77: 'Error al registrar el pedido…' . $e->getMessage().",
+   "remediacion": "display_errors=Off, manejador global con página 500 genérica, detalle solo en el log de Apache; Server sin versión.",
+   "evidencia_cierre": "verificar_web.sh: WEB-SERVER = Apache (sin versión).",
+   "controles": [
+    "8.28",
+    "8.9"
+   ],
+   "estado": "Remediado"
+  },
+  {
+   "id": "H-11",
+   "titulo": "Datos personales sin cifrar en reposo",
+   "activo": "A-07, A-11",
+   "vector": "Datos en Tránsito/Reposo",
+   "severidad": "Alta",
+   "descripcion": "La tabla clientes guarda RUT, correo, teléfono y dirección en discos sin cifrado ni respaldo protegido.",
+   "evidencia": "Script: inka_db.sql tabla clientes (rut, email, telefono, direccion) sin cifrado; especificación 2.2 sin cifrado de disco.",
+   "remediacion": "Volúmenes EBS cifrados con KMS en ambas instancias y cifrado EBS por defecto activo en la región; endpoint S3 para respaldos sin salir a Internet.",
+   "evidencia_cierre": "auditoria_aws.sh: AWS-CIF-01 y AWS-CIF-02 CUMPLE, AWS-RED-06 CUMPLE. Capturas 10 y 21.",
+   "controles": [
+    "8.24",
+    "5.34",
+    "8.13"
+   ],
+   "estado": "Remediado"
+  },
+  {
+   "id": "H-12",
+   "titulo": "Sin trazabilidad de acciones",
+   "activo": "A-06, A-07, A-10",
+   "vector": "Misconfigurations",
+   "severidad": "Alta",
+   "descripcion": "No hay registro de acciones administrativas ni de cambios de infraestructura: un acceso indebido a datos personales no dejaría rastro.",
+   "evidencia": "Código: ningún archivo registra accesos; admin.php no identifica al usuario. Topología sin servidor de logs.",
+   "remediacion": "CloudTrail inka-trail multirregión con validación de integridad y bucket privado; tabla registro_auditoria en la aplicación (login, bloqueos, CSRF, pedidos, consultas a clientes).",
+   "evidencia_cierre": "auditoria_aws.sh: AWS-LOG-01..04 CUMPLE. Capturas 4 y 16.",
+   "controles": [
+    "8.15",
+    "8.16",
+    "5.33",
+    "5.28"
+   ],
+   "estado": "Remediado"
+  },
+  {
+   "id": "H-13",
+   "titulo": "Sobreventa de stock en el checkout",
+   "activo": "A-10, A-11",
+   "vector": "Misconfigurations",
+   "severidad": "Baja",
+   "descripcion": "checkout.php descuenta stock con GREATEST(0, stock - ?) sin validar disponibilidad: se venden más unidades de las existentes.",
+   "evidencia": "Código: checkout.php, UPDATE productos SET stock = GREATEST(0, stock - ?).",
+   "remediacion": "Validación de stock al agregar y en el checkout con SELECT … FOR UPDATE, UPDATE … WHERE stock >= ?, CHECK (stock >= 0) y tope de 10 unidades.",
+   "evidencia_cierre": "Prueba funcional: cantidad 999 rechazada; compra #3 registrada (captura 18).",
+   "controles": [
+    "8.28",
+    "8.29"
+   ],
+   "estado": "Remediado"
+  }
+ ],
+ "matriz": [
+  {
+   "capa": "Seguridad física",
+   "control": "Centros de datos, acceso físico, energía y climatización",
+   "responsable": "AWS",
+   "aws": "AWS opera y certifica sus centros de datos (ISO 27001, SOC 2).",
+   "inka": "Hereda el control; on premise protege la sala de servidores hasta su retiro."
+  },
+  {
+   "capa": "Infraestructura global",
+   "control": "Regiones, zonas de disponibilidad, red troncal",
+   "responsable": "AWS",
+   "aws": "Disponibilidad y seguridad de la red global y de us-east-1.",
+   "inka": "Elige región us-east-1 y una AZ (us-east-1a)."
+  },
+  {
+   "capa": "Hipervisor y hardware",
+   "control": "Sistema Nitro, servidores físicos, almacenamiento",
+   "responsable": "AWS",
+   "aws": "Aislamiento entre clientes, parches del hipervisor y firmware.",
+   "inka": "Ninguna acción; usa tipos de instancia t3.micro."
+  },
+  {
+   "capa": "Servicios administrados",
+   "control": "KMS, CloudTrail, Parameter Store, Budgets (backend)",
+   "responsable": "AWS",
+   "aws": "Operación segura de los servicios y sus claves maestras.",
+   "inka": "Los activa y configura correctamente."
+  },
+  {
+   "capa": "Identidad y acceso (IAM)",
+   "control": "Usuarios, roles, MFA, mínimo privilegio",
+   "responsable": "Empresa INKA",
+   "aws": "Provee IAM y MFA.",
+   "inka": "Usuario federado voclabs, rol LabInstanceProfile, sin llaves en disco. MFA root: riesgo aceptado en Academy."
+  },
+  {
+   "capa": "Red virtual",
+   "control": "VPC, subredes, tablas de rutas, Internet Gateway",
+   "responsable": "Empresa INKA",
+   "aws": "Provee la VPC aislada.",
+   "inka": "VPC 10.0.0.0/16, subred pública 10.0.1.0/24 y privada 10.0.2.0/24 sin ruta a Internet."
+  },
+  {
+   "capa": "Firewall",
+   "control": "Security Groups y NACL",
+   "responsable": "Empresa INKA",
+   "aws": "Aplica las reglas en el hipervisor.",
+   "inka": "inka-sg-web 80/443 y 22 /32; inka-sg-db 3306 y 22 solo desde inka-sg-web."
+  },
+  {
+   "capa": "Sistema operativo",
+   "control": "Ubuntu 24.04: parches, usuarios, SSH, servicios",
+   "responsable": "Empresa INKA",
+   "aws": "Entrega la AMI oficial.",
+   "inka": "Parches, SSH solo con llave, IMDSv2, servicios mínimos."
+  },
+  {
+   "capa": "Base de datos",
+   "control": "MariaDB en EC2: usuarios, permisos, respaldos",
+   "responsable": "Empresa INKA",
+   "aws": "Ninguna (no es RDS).",
+   "inka": "inka_app mínimo privilegio, bind a 10.0.2.10, respaldo a S3."
+  },
+  {
+   "capa": "Aplicación",
+   "control": "Código PHP, sesiones, CSRF, errores, login",
+   "responsable": "Empresa INKA",
+   "aws": "Ninguna.",
+   "inka": "Corrección de H-01, H-03, H-08, H-09, H-10 y H-13."
+  },
+  {
+   "capa": "Cifrado en reposo",
+   "control": "Volúmenes EBS y secretos",
+   "responsable": "Compartido",
+   "aws": "Provee KMS y el cifrado transparente.",
+   "inka": "Activa EBS cifrado, cifrado por defecto y SecureString."
+  },
+  {
+   "capa": "Cifrado en tránsito",
+   "control": "TLS de la aplicación",
+   "responsable": "Empresa INKA",
+   "aws": "Cifra su red troncal entre centros de datos.",
+   "inka": "Certificado, TLS 1.2+, HSTS y redirección 301."
+  },
+  {
+   "capa": "Registro y monitoreo",
+   "control": "CloudTrail, logs de Apache y auditoría de la app",
+   "responsable": "Compartido",
+   "aws": "Registra las llamadas a la API.",
+   "inka": "Crea inka-trail, protege el bucket y revisa los eventos."
+  },
+  {
+   "capa": "Datos de clientes",
+   "control": "Clasificación, retención y derechos (Ley 21.719)",
+   "responsable": "Empresa INKA",
+   "aws": "Ninguna (INKA es responsable del tratamiento).",
+   "inka": "Clasifica como Confidencial, limita el acceso y responde a los titulares."
+  },
+  {
+   "capa": "Gestión de costos",
+   "control": "Capa gratuita y presupuesto",
+   "responsable": "Compartido",
+   "aws": "Publica precios y alertas.",
+   "inka": "Budgets inka-presupuesto 1 USD, sin NAT Gateway."
+  },
+  {
+   "capa": "Concienciación",
+   "control": "Capacitación del personal",
+   "responsable": "Compartido",
+   "aws": "Capacita a su personal.",
+   "inka": "Capacita a sus administradores y usuarios."
+  }
+ ],
+ "soa": [
+  {
+   "id": "5.1",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Política general y políticas específicas on premise/on cloud definidas en el módulo Política.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.2",
+   "aplicable": true,
+   "estado": "Implementado",
+   "justificacion": "Roles definidos en la política: dirección, encargado de seguridad, administradores de red, sistemas y BD.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.3",
+   "aplicable": true,
+   "estado": "Planificado",
+   "justificacion": "Separar quien desarrolla de quien despliega y administra la BD cuando el equipo crezca.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.4",
+   "aplicable": true,
+   "estado": "Implementado",
+   "justificacion": "La dirección aprueba la política y el plan de migración.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.5",
+   "aplicable": true,
+   "estado": "Planificado",
+   "justificacion": "Contacto con ANCI (Ley 21.663) y Agencia de Protección de Datos (Ley 21.719) para reporte de incidentes.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.6",
+   "aplicable": false,
+   "estado": "No aplica",
+   "justificacion": "Empresa pequeña sin participación en grupos de interés especial; se revisará en el próximo ciclo.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.7",
+   "aplicable": true,
+   "estado": "Planificado",
+   "justificacion": "Revisar boletines de AWS Security y CSIRT de Chile.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.8",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "La seguridad se integró al proyecto de migración: diagnóstico, SoA y verificación antes de publicar.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.9",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Inventario on premise y on cloud con responsable y clasificación (módulo Inventario).",
+   "hallazgos": []
+  },
+  {
+   "id": "5.10",
+   "aplicable": true,
+   "estado": "Implementado",
+   "justificacion": "Uso aceptable definido en la política general.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.11",
+   "aplicable": false,
+   "estado": "No aplica",
+   "justificacion": "Sin equipos asignados a personal externo dentro del alcance.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.12",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Clasificación Pública/Interna/Confidencial en cada activo; datos de clientes como Confidencial.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.13",
+   "aplicable": false,
+   "estado": "No aplica",
+   "justificacion": "Etiquetado formal no requerido; la clasificación se registra en el inventario.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.14",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Transferencia de datos personales solo por HTTPS TLS 1.2+.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.15",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Control de acceso por rol, Security Groups y Require ip; cierra H-02, H-03 y H-04.",
+   "hallazgos": [
+    "H-02",
+    "H-03",
+    "H-04"
+   ]
+  },
+  {
+   "id": "5.16",
+   "aplicable": true,
+   "estado": "Implementado",
+   "justificacion": "Identidades individuales: usuario federado AWS, operador.inka en la aplicación, sin cuentas compartidas.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.17",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Sin claves en código; Parameter Store; clave de admin robusta; elimina cisco/cisco (H-01, H-02).",
+   "hallazgos": [
+    "H-01",
+    "H-02"
+   ]
+  },
+  {
+   "id": "5.18",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Derechos de inka_app reducidos tabla por tabla (H-04).",
+   "hallazgos": [
+    "H-04"
+   ]
+  },
+  {
+   "id": "5.19",
+   "aplicable": true,
+   "estado": "Implementado",
+   "justificacion": "AWS como proveedor: se acepta el Modelo de Responsabilidad Compartida.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.20",
+   "aplicable": false,
+   "estado": "No aplica",
+   "justificacion": "Se usan los términos estándar de AWS; no hay acuerdos negociados.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.21",
+   "aplicable": false,
+   "estado": "No aplica",
+   "justificacion": "Sin cadena de suministro TIC propia dentro del alcance.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.22",
+   "aplicable": false,
+   "estado": "No aplica",
+   "justificacion": "AWS publica sus cambios; no hay proveedores adicionales.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.23",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Uso seguro de AWS: capa gratuita, Budgets, sin NAT Gateway, región us-east-1 (AWS-GOB-01, AWS-COST-01).",
+   "hallazgos": []
+  },
+  {
+   "id": "5.24",
+   "aplicable": true,
+   "estado": "Planificado",
+   "justificacion": "Procedimiento de incidentes con plazos de la Ley 21.663 y 21.719 definido en la política.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.25",
+   "aplicable": true,
+   "estado": "Planificado",
+   "justificacion": "Revisión de eventos de registro_auditoria y CloudTrail para decidir si son incidentes.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.26",
+   "aplicable": true,
+   "estado": "Planificado",
+   "justificacion": "Respuesta: aislar la instancia (Security Group vacío), rotar la clave en Parameter Store, notificar.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.27",
+   "aplicable": false,
+   "estado": "No aplica",
+   "justificacion": "Sin incidentes registrados aún; se aplicará tras el primer incidente.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.28",
+   "aplicable": true,
+   "estado": "Implementado",
+   "justificacion": "CloudTrail con validación de integridad y capturas como evidencia (H-12).",
+   "hallazgos": [
+    "H-12"
+   ]
+  },
+  {
+   "id": "5.29",
+   "aplicable": true,
+   "estado": "Planificado",
+   "justificacion": "Mantener controles durante interrupciones: nada se abre temporalmente sin registro.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.30",
+   "aplicable": true,
+   "estado": "Planificado",
+   "justificacion": "Respaldo de inka_db a S3 por endpoint y snapshot de EBS cifrados.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.31",
+   "aplicable": true,
+   "estado": "Implementado",
+   "justificacion": "Requisitos de la Ley 21.719, Ley 21.663 e ISO 27001 identificados en la política.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.32",
+   "aplicable": false,
+   "estado": "No aplica",
+   "justificacion": "Software libre (Apache, PHP, MariaDB, Ubuntu) con licencias abiertas.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.33",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Logs de CloudTrail protegidos con validación de integridad y bucket sin acceso público (AWS-LOG-03/04).",
+   "hallazgos": [
+    "H-12"
+   ]
+  },
+  {
+   "id": "5.34",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Datos personales de clientes protegidos: acceso autenticado, cifrado y auditoría (H-03, H-11).",
+   "hallazgos": [
+    "H-03",
+    "H-11"
+   ]
+  },
+  {
+   "id": "5.35",
+   "aplicable": true,
+   "estado": "Planificado",
+   "justificacion": "Revisión independiente por el docente en la defensa técnica en vivo.",
+   "hallazgos": []
+  },
+  {
+   "id": "5.36",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Cumplimiento verificado con scripts automatizados (verificar_web.sh y auditoria_aws.sh).",
+   "hallazgos": []
+  },
+  {
+   "id": "5.37",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Procedimientos de despliegue documentados (README, instalar_web.sh, preparar_bd.sh).",
+   "hallazgos": []
+  },
+  {
+   "id": "6.1",
+   "aplicable": false,
+   "estado": "No aplica",
+   "justificacion": "Proceso de RR.HH. fuera del alcance técnico de la migración.",
+   "hallazgos": []
+  },
+  {
+   "id": "6.2",
+   "aplicable": false,
+   "estado": "No aplica",
+   "justificacion": "Proceso de RR.HH. fuera del alcance técnico de la migración.",
+   "hallazgos": []
+  },
+  {
+   "id": "6.3",
+   "aplicable": true,
+   "estado": "Planificado",
+   "justificacion": "Capacitación al personal en phishing, MFA y manejo de datos personales.",
+   "hallazgos": []
+  },
+  {
+   "id": "6.4",
+   "aplicable": true,
+   "estado": "Implementado",
+   "justificacion": "Sanciones definidas en la política general.",
+   "hallazgos": []
+  },
+  {
+   "id": "6.5",
+   "aplicable": false,
+   "estado": "No aplica",
+   "justificacion": "Proceso de RR.HH.; el acceso se revoca al rotar llaves y claves.",
+   "hallazgos": []
+  },
+  {
+   "id": "6.6",
+   "aplicable": true,
+   "estado": "Planificado",
+   "justificacion": "Acuerdos de confidencialidad para quien accede a datos de clientes.",
+   "hallazgos": []
+  },
+  {
+   "id": "6.7",
+   "aplicable": true,
+   "estado": "Implementado",
+   "justificacion": "Administración remota solo por SSH con llave desde IP autorizada.",
+   "hallazgos": []
+  },
+  {
+   "id": "6.8",
+   "aplicable": true,
+   "estado": "Planificado",
+   "justificacion": "Canal para reportar eventos de seguridad al encargado de seguridad.",
+   "hallazgos": []
+  },
+  {
+   "id": "7.1",
+   "aplicable": true,
+   "estado": "Planificado",
+   "justificacion": "On premise: perímetro físico de la sala de servidores mientras dure la transición. En AWS: heredado del proveedor.",
+   "hallazgos": []
+  },
+  {
+   "id": "7.2",
+   "aplicable": true,
+   "estado": "Planificado",
+   "justificacion": "On premise: control de entrada a la sala de servidores. En AWS: heredado.",
+   "hallazgos": []
+  },
+  {
+   "id": "7.3",
+   "aplicable": false,
+   "estado": "No aplica",
+   "justificacion": "Oficinas fuera del alcance; centros de datos de AWS heredados.",
+   "hallazgos": []
+  },
+  {
+   "id": "7.4",
+   "aplicable": false,
+   "estado": "No aplica",
+   "justificacion": "Heredado de AWS (seguridad física de centros de datos).",
+   "hallazgos": []
+  },
+  {
+   "id": "7.5",
+   "aplicable": false,
+   "estado": "No aplica",
+   "justificacion": "Heredado de AWS (protección ambiental de centros de datos).",
+   "hallazgos": []
+  },
+  {
+   "id": "7.6",
+   "aplicable": false,
+   "estado": "No aplica",
+   "justificacion": "Heredado de AWS.",
+   "hallazgos": []
+  },
+  {
+   "id": "7.7",
+   "aplicable": false,
+   "estado": "No aplica",
+   "justificacion": "Puestos de usuario fuera del alcance.",
+   "hallazgos": []
+  },
+  {
+   "id": "7.8",
+   "aplicable": true,
+   "estado": "Planificado",
+   "justificacion": "On premise: equipos en rack cerrado. En AWS: heredado.",
+   "hallazgos": []
+  },
+  {
+   "id": "7.9",
+   "aplicable": false,
+   "estado": "No aplica",
+   "justificacion": "Sin activos del alcance fuera de las instalaciones.",
+   "hallazgos": []
+  },
+  {
+   "id": "7.10",
+   "aplicable": true,
+   "estado": "Planificado",
+   "justificacion": "Medios on premise con datos de clientes se borran de forma segura al retirarse.",
+   "hallazgos": []
+  },
+  {
+   "id": "7.11",
+   "aplicable": false,
+   "estado": "No aplica",
+   "justificacion": "Heredado de AWS (energía y climatización).",
+   "hallazgos": []
+  },
+  {
+   "id": "7.12",
+   "aplicable": false,
+   "estado": "No aplica",
+   "justificacion": "Heredado de AWS; cableado on premise se retira con la migración.",
+   "hallazgos": []
+  },
+  {
+   "id": "7.13",
+   "aplicable": false,
+   "estado": "No aplica",
+   "justificacion": "Heredado de AWS (mantenimiento del hardware).",
+   "hallazgos": []
+  },
+  {
+   "id": "7.14",
+   "aplicable": true,
+   "estado": "Planificado",
+   "justificacion": "Borrado seguro de los discos del servidor web y BD on premise al terminar la migración.",
+   "hallazgos": []
+  },
+  {
+   "id": "8.1",
+   "aplicable": true,
+   "estado": "Planificado",
+   "justificacion": "Equipo de administración con sistema actualizado, antivirus y disco cifrado; llave .pem protegida.",
+   "hallazgos": []
+  },
+  {
+   "id": "8.2",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Accesos privilegiados restringidos: root de MariaDB solo por socket, SSH con llave, sin GRANT OPTION (H-04, H-06).",
+   "hallazgos": [
+    "H-04",
+    "H-06"
+   ]
+  },
+  {
+   "id": "8.3",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Datos personales solo visibles en el panel autenticado (H-03).",
+   "hallazgos": [
+    "H-03"
+   ]
+  },
+  {
+   "id": "8.4",
+   "aplicable": true,
+   "estado": "Implementado",
+   "justificacion": "Repositorio sin secretos (.gitignore excluye respaldos e .ini).",
+   "hallazgos": []
+  },
+  {
+   "id": "8.5",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Login seguro con bloqueo, SSH con llave, cookies seguras (H-03, H-06, H-08). MFA root no disponible en Academy: riesgo aceptado.",
+   "hallazgos": [
+    "H-03",
+    "H-06",
+    "H-08"
+   ]
+  },
+  {
+   "id": "8.6",
+   "aplicable": true,
+   "estado": "Implementado",
+   "justificacion": "t3.micro dimensionada para la carga; Budgets alerta sobre consumo.",
+   "hallazgos": []
+  },
+  {
+   "id": "8.7",
+   "aplicable": true,
+   "estado": "Planificado",
+   "justificacion": "Actualizaciones automáticas de seguridad (unattended-upgrades) en ambas instancias.",
+   "hallazgos": []
+  },
+  {
+   "id": "8.8",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Diagnóstico de vulnerabilidades (H-01 a H-13) y escaneo Nmap periódico.",
+   "hallazgos": []
+  },
+  {
+   "id": "8.9",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Configuración endurecida y reproducible por scripts; IMDSv2; php.ini y Apache endurecidos.",
+   "hallazgos": [
+    "H-01",
+    "H-02",
+    "H-05",
+    "H-10"
+   ]
+  },
+  {
+   "id": "8.10",
+   "aplicable": false,
+   "estado": "No aplica",
+   "justificacion": "Sin procesos de eliminación masiva; se aplicará con la política de retención de la Ley 21.719.",
+   "hallazgos": []
+  },
+  {
+   "id": "8.11",
+   "aplicable": false,
+   "estado": "No aplica",
+   "justificacion": "Los datos personales solo los ve personal autorizado; se evaluará enmascarar el RUT en el panel.",
+   "hallazgos": []
+  },
+  {
+   "id": "8.12",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Sin archivos de respaldo ni configuración descargables (H-01).",
+   "hallazgos": [
+    "H-01"
+   ]
+  },
+  {
+   "id": "8.13",
+   "aplicable": true,
+   "estado": "Implementado",
+   "justificacion": "Endpoint S3 para respaldos cifrados de inka_db (AWS-RED-06).",
+   "hallazgos": [
+    "H-11"
+   ]
+  },
+  {
+   "id": "8.14",
+   "aplicable": false,
+   "estado": "No aplica",
+   "justificacion": "Una sola AZ por restricción de capa gratuita; redundancia multi-AZ planificada para producción.",
+   "hallazgos": []
+  },
+  {
+   "id": "8.15",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "CloudTrail activo y registro_auditoria en la aplicación (H-12).",
+   "hallazgos": [
+    "H-12"
+   ]
+  },
+  {
+   "id": "8.16",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Revisión de eventos en el panel y CloudTrail; Budgets como alerta de actividad anómala.",
+   "hallazgos": [
+    "H-12"
+   ]
+  },
+  {
+   "id": "8.17",
+   "aplicable": true,
+   "estado": "Implementado",
+   "justificacion": "Instancias sincronizadas con Amazon Time Sync Service (chrony).",
+   "hallazgos": []
+  },
+  {
+   "id": "8.18",
+   "aplicable": false,
+   "estado": "No aplica",
+   "justificacion": "No hay utilitarios privilegiados expuestos a usuarios.",
+   "hallazgos": []
+  },
+  {
+   "id": "8.19",
+   "aplicable": true,
+   "estado": "Implementado",
+   "justificacion": "Software solo desde repositorios oficiales de Ubuntu; proxy temporal cerrado al terminar.",
+   "hallazgos": []
+  },
+  {
+   "id": "8.20",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Security Groups mínimos: web 80/443 y 22 /32; BD solo desde sg-web (H-05, H-06).",
+   "hallazgos": [
+    "H-05",
+    "H-06"
+   ]
+  },
+  {
+   "id": "8.21",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Servicio web publicado solo en HTTPS con TLS 1.2+ (H-07).",
+   "hallazgos": [
+    "H-07"
+   ]
+  },
+  {
+   "id": "8.22",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Subred pública 10.0.1.0/24 y privada 10.0.2.0/24 sin ruta a Internet (H-05).",
+   "hallazgos": [
+    "H-05"
+   ]
+  },
+  {
+   "id": "8.23",
+   "aplicable": false,
+   "estado": "No aplica",
+   "justificacion": "Servidores sin navegación web de usuarios.",
+   "hallazgos": []
+  },
+  {
+   "id": "8.24",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "TLS, EBS cifrado con KMS, SecureString y bcrypt (H-02, H-07, H-11).",
+   "hallazgos": [
+    "H-02",
+    "H-07",
+    "H-11"
+   ]
+  },
+  {
+   "id": "8.25",
+   "aplicable": true,
+   "estado": "Implementado",
+   "justificacion": "Correcciones versionadas, probadas en local y luego desplegadas en AWS.",
+   "hallazgos": []
+  },
+  {
+   "id": "8.26",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Requisitos de seguridad de la app: CSRF, cookies, cabeceras (H-07, H-08, H-09).",
+   "hallazgos": [
+    "H-07",
+    "H-08",
+    "H-09"
+   ]
+  },
+  {
+   "id": "8.27",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Arquitectura en dos capas con defensa en profundidad (H-05).",
+   "hallazgos": [
+    "H-05"
+   ]
+  },
+  {
+   "id": "8.28",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Sentencias preparadas, escape de salida, validación de RUT, manejo de errores (H-08, H-09, H-10, H-13).",
+   "hallazgos": [
+    "H-08",
+    "H-09",
+    "H-10",
+    "H-13"
+   ]
+  },
+  {
+   "id": "8.29",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Pruebas de seguridad automatizadas antes de la entrega (verificar_web.sh).",
+   "hallazgos": [
+    "H-13"
+   ]
+  },
+  {
+   "id": "8.30",
+   "aplicable": false,
+   "estado": "No aplica",
+   "justificacion": "Desarrollo realizado internamente.",
+   "hallazgos": []
+  },
+  {
+   "id": "8.31",
+   "aplicable": true,
+   "estado": "Implementado",
+   "justificacion": "Pruebas en entorno local antes de producción en AWS.",
+   "hallazgos": []
+  },
+  {
+   "id": "8.32",
+   "aplicable": true,
+   "estado": "Implementado",
+   "justificacion": "Cambios de Security Groups y despliegue registrados en CloudTrail y en el plan de migración.",
+   "hallazgos": []
+  },
+  {
+   "id": "8.33",
+   "aplicable": true,
+   "estado": "Implementado",
+   "justificacion": "Pruebas con datos ficticios del script del docente.",
+   "hallazgos": []
+  },
+  {
+   "id": "8.34",
+   "aplicable": true,
+   "estado": "Verificado",
+   "justificacion": "Scripts de auditoría de solo lectura (describe/get/list), sin afectar la operación.",
+   "hallazgos": []
+  }
+ ],
+ "migracion": {
+  "arquitectura": "Región us-east-1, VPC inka-vpc 10.0.0.0/16 en la zona us-east-1a. Subred pública 10.0.1.0/24 con ruta 0.0.0.0/0 al Internet Gateway inka-igw: aloja la EC2 inka-web (10.0.1.101, IP elástica 100.25.68.47). Subred privada 10.0.2.0/24 solo con ruta local y el endpoint de S3: aloja la EC2 inka-db (10.0.2.10) sin IP pública ni salida a Internet. Los clientes entran solo por HTTPS al web; el web consulta la BD por 3306 (inka-sg-db solo acepta a inka-sg-web) y lee la clave de Parameter Store con su rol de instancia. CloudTrail registra toda la actividad de la cuenta.",
+  "etapas": [
+   {
+    "id": "E1",
+    "nombre": "Asegurar la cuenta",
+    "descripcion": "Identidad federada, Budgets y CloudTrail antes de crear recursos.",
+    "avance": 100,
+    "estado": "Completada"
+   },
+   {
+    "id": "E2",
+    "nombre": "Red",
+    "descripcion": "VPC 10.0.0.0/16, subredes pública y privada, IGW, tablas de rutas, endpoint S3 y Security Groups.",
+    "avance": 100,
+    "estado": "Completada"
+   },
+   {
+    "id": "E3",
+    "nombre": "Instancias EC2",
+    "descripcion": "inka-web (pública, IP elástica) e inka-db (privada, 10.0.2.10) con EBS cifrado, IMDSv2 y LabInstanceProfile.",
+    "avance": 100,
+    "estado": "Completada"
+   },
+   {
+    "id": "E4",
+    "nombre": "Base de datos",
+    "descripcion": "MariaDB por proxy temporal, importación de inka_db.sql, usuario inka_app de mínimo privilegio, cierre del proxy.",
+    "avance": 100,
+    "estado": "Completada"
+   },
+   {
+    "id": "E5",
+    "nombre": "Servidor web y endurecimiento",
+    "descripcion": "Apache + PHP 8.3, código corregido, secreto desde Parameter Store, HTTPS y cabeceras.",
+    "avance": 100,
+    "estado": "Completada"
+   },
+   {
+    "id": "E6",
+    "nombre": "Verificación",
+    "descripcion": "Pruebas extremo a extremo, Nmap, curl, verificar_web.sh y auditoria_aws.sh.",
+    "avance": 100,
+    "estado": "Completada"
+   }
+  ],
+  "evidencias": [
+   {
+    "etapa": "E1",
+    "servicio": "IAM",
+    "recurso": "Creación de usuario IAM denegada (Academy)",
+    "detalle": "Se intentó crear un usuario IAM: la política del laboratorio lo impide.",
+    "captura": "evidencias/01-iam-denegado-academy.png"
+   },
+   {
+    "etapa": "E1",
+    "servicio": "STS",
+    "recurso": "voclabs/user3130882",
+    "detalle": "Usuario federado temporal en la cuenta 2497-6451-6806.",
+    "captura": "evidencias/02-usuario-federado-voclabs.png"
+   },
+   {
+    "etapa": "E1",
+    "servicio": "Budgets",
+    "recurso": "inka-presupuesto",
+    "detalle": "Presupuesto mensual de 1,00 USD con alertas.",
+    "captura": "evidencias/03-budgets-inka-presupuesto.png"
+   },
+   {
+    "etapa": "E1",
+    "servicio": "CloudTrail",
+    "recurso": "inka-trail",
+    "detalle": "Multirregión, bucket aws-cloudtrail-logs-249764516806, estado Registro.",
+    "captura": "evidencias/04-cloudtrail-inka-trail.png"
+   },
+   {
+    "etapa": "E2",
+    "servicio": "VPC",
+    "recurso": "vpc-04d45165ee86163f5",
+    "detalle": "inka-vpc 10.0.0.0/16, 2 subredes, 3 tablas de rutas, inka-igw, inka-vpce-s3.",
+    "captura": "evidencias/05-vpc-inka-mapa.png"
+   },
+   {
+    "etapa": "E2",
+    "servicio": "Security Group",
+    "recurso": "sg-097e306deb47f9648 (inka-sg-web)",
+    "detalle": "Entrada: 80 y 443 desde 0.0.0.0/0; 22 desde IP de administración /32.",
+    "captura": "evidencias/06-sg-web-reglas.png"
+   },
+   {
+    "etapa": "E2",
+    "servicio": "Security Group",
+    "recurso": "sg-0abe1abdb62a172b5 (inka-sg-db)",
+    "detalle": "Entrada: 22 y 3306 solo desde sg-097e306deb47f9648.",
+    "captura": "evidencias/07-sg-db-reglas.png"
+   },
+   {
+    "etapa": "E3",
+    "servicio": "EC2",
+    "recurso": "i-022801c0575d73145 / i-0e05ecb148df19e58",
+    "detalle": "inka-web con IP elástica 100.25.68.47; inka-db sin IP pública.",
+    "captura": "evidencias/08-instancias-ec2.png"
+   },
+   {
+    "etapa": "E3",
+    "servicio": "EC2",
+    "recurso": "i-0e05ecb148df19e58",
+    "detalle": "inka-db en subnet-03d68429ec74b3839, IP privada 10.0.2.10, sin IP pública.",
+    "captura": "evidencias/09-inka-db-sin-ip-publica.png"
+   },
+   {
+    "etapa": "E3",
+    "servicio": "EBS",
+    "recurso": "vol-070412ea5863b999d",
+    "detalle": "Volumen raíz de inka-web cifrado con KMS.",
+    "captura": "evidencias/10-ebs-cifrado-web.png"
+   },
+   {
+    "etapa": "E4",
+    "servicio": "MariaDB",
+    "recurso": "inka_app@'10.0.1.%'",
+    "detalle": "Permisos por tabla sobre inka_db, sin GRANT OPTION (hash de la clave oculto).",
+    "captura": "evidencias/11-bd-grants-minimo-privilegio.png"
+   },
+   {
+    "etapa": "E4",
+    "servicio": "MariaDB",
+    "recurso": "10.0.2.10:3306",
+    "detalle": "MariaDB escucha solo en la IP privada; proxy apt eliminado.",
+    "captura": "evidencias/12-bd-escucha-ip-privada.png"
+   },
+   {
+    "etapa": "E4",
+    "servicio": "Squid",
+    "recurso": "Proxy temporal 3128",
+    "detalle": "Proxy deshabilitado y regla 3128 eliminada tras instalar MariaDB.",
+    "captura": "evidencias/13-proxy-squid-cerrado.png"
+   },
+   {
+    "etapa": "E5",
+    "servicio": "Parameter Store",
+    "recurso": "/inka/db/password",
+    "detalle": "SecureString, nivel estándar.",
+    "captura": "evidencias/14-parameter-store-securestring.png"
+   },
+   {
+    "etapa": "E5",
+    "servicio": "Aplicación",
+    "recurso": "https://100.25.68.47",
+    "detalle": "Catálogo operativo sobre HTTPS.",
+    "captura": "evidencias/15-catalogo-https.png"
+   },
+   {
+    "etapa": "E5",
+    "servicio": "Aplicación",
+    "recurso": "login.php",
+    "detalle": "Acceso restringido al panel con usuario operador.inka.",
+    "captura": "evidencias/16-login-admin.png"
+   },
+   {
+    "etapa": "E6",
+    "servicio": "Aplicación",
+    "recurso": "carrito.php",
+    "detalle": "Carrito de operaciones funcional.",
+    "captura": "evidencias/17-carrito.png"
+   },
+   {
+    "etapa": "E6",
+    "servicio": "Aplicación",
+    "recurso": "Pedido #3",
+    "detalle": "Orden de compra registrada en la BD (180.000 CLP).",
+    "captura": "evidencias/18-compra-registrada.png"
+   },
+   {
+    "etapa": "E6",
+    "servicio": "Pruebas",
+    "recurso": "verificar_web.sh",
+    "detalle": "17 pruebas externas CUMPLE (resultados-web.json).",
+    "captura": "evidencias/19-verificar-web-json.png"
+   },
+   {
+    "etapa": "E6",
+    "servicio": "Nmap",
+    "recurso": "100.25.68.47",
+    "detalle": "22 y 3306 filtered; 80 y 443 open.",
+    "captura": "evidencias/20-nmap.png"
+   },
+   {
+    "etapa": "E6",
+    "servicio": "AWS CLI",
+    "recurso": "describe-volumes / instances / security-groups",
+    "detalle": "EBS cifrado, BD sin IP pública, 3306 solo desde sg-web, CloudTrail activo, SecureString.",
+    "captura": "evidencias/21-aws-cli-controles.png"
+   },
+   {
+    "etapa": "E6",
+    "servicio": "Auditoría",
+    "recurso": "auditoria_aws.sh",
+    "detalle": "25 controles: 24 CUMPLE, 1 NO CUMPLE (MFA root, riesgo aceptado). 96 %.",
+    "captura": "evidencias/22-auditoria-aws-96.png"
+   }
+  ]
+ },
+ "verificacion": {
+  "resultados": [
+   {
+    "archivo": "resultados-web.json",
+    "cargado": "2026-12-02",
+    "datos": {
+     "sistema": "inka-web",
+     "objetivo": "100.25.68.47",
+     "fecha": "2026-12-02T19:06:58+00:00",
+     "pruebas": [
+      {
+       "id": "WEB-BAK-backup/config.php.bak",
+       "hallazgo": "H-01",
+       "prueba": "GET /backup/config.php.bak",
+       "esperado": "403 o 404",
+       "obtenido": "403",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "WEB-BAK-backup/",
+       "hallazgo": "H-01",
+       "prueba": "GET /backup/",
+       "esperado": "403 o 404",
+       "obtenido": "403",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "WEB-BAK-config.php.bak",
+       "hallazgo": "H-01",
+       "prueba": "GET /config.php.bak",
+       "esperado": "403 o 404",
+       "obtenido": "403",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "WEB-BAK-.env",
+       "hallazgo": "H-01",
+       "prueba": "GET /.env",
+       "esperado": "403 o 404",
+       "obtenido": "403",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "WEB-BAK-inka_db.sql",
+       "hallazgo": "H-01",
+       "prueba": "GET /inka_db.sql",
+       "esperado": "403 o 404",
+       "obtenido": "403",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "WEB-ADMIN",
+       "hallazgo": "H-03",
+       "prueba": "GET /admin.php desde IP no autorizada",
+       "esperado": "403",
+       "obtenido": "403",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "WEB-REDIR",
+       "hallazgo": "H-07",
+       "prueba": "GET http://",
+       "esperado": "301",
+       "obtenido": "301",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "WEB-HSTS",
+       "hallazgo": "H-07",
+       "prueba": "Cabecera Strict-Transport-Security",
+       "esperado": "presente",
+       "obtenido": "presente",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "WEB-TLS-OLD",
+       "hallazgo": "H-07",
+       "prueba": "Conexión forzando TLS 1.0/1.1",
+       "esperado": "rechazada",
+       "obtenido": "rechazada",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "WEB-COOKIE",
+       "hallazgo": "H-08",
+       "prueba": "Cookie con Secure, HttpOnly y SameSite=Strict",
+       "esperado": "las tres",
+       "obtenido": "las-tres",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "WEB-CSRF",
+       "hallazgo": "H-09",
+       "prueba": "POST /index.php sin token",
+       "esperado": "403",
+       "obtenido": "403",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "WEB-X-Frame-Options",
+       "hallazgo": "H-07",
+       "prueba": "Cabecera X-Frame-Options",
+       "esperado": "presente",
+       "obtenido": "presente",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "WEB-X-Content-Type-Options",
+       "hallazgo": "H-07",
+       "prueba": "Cabecera X-Content-Type-Options",
+       "esperado": "presente",
+       "obtenido": "presente",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "WEB-Content-Security-Policy",
+       "hallazgo": "H-07",
+       "prueba": "Cabecera Content-Security-Policy",
+       "esperado": "presente",
+       "obtenido": "presente",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "WEB-SERVER",
+       "hallazgo": "H-10",
+       "prueba": "Cabecera Server sin versión",
+       "esperado": "Apache",
+       "obtenido": "Apache",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "RED-3306",
+       "hallazgo": "H-05",
+       "prueba": "TCP 3306 desde Internet",
+       "esperado": "cerrado",
+       "obtenido": "cerrado",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "RED-22",
+       "hallazgo": "H-06",
+       "prueba": "TCP 22 desde Internet",
+       "esperado": "cerrado",
+       "obtenido": "cerrado",
+       "resultado": "CUMPLE"
+      }
+     ]
+    }
+   },
+   {
+    "archivo": "resultados-aws.json",
+    "cargado": "2026-12-02",
+    "datos": {
+     "sistema": "inka-aws",
+     "cuenta": "249764516806",
+     "region": "us-east-1",
+     "fecha": "2026-12-02",
+     "resumen": {
+      "total": 25,
+      "cumple": 24,
+      "no_cumple": 1,
+      "no_verificable": 0,
+      "porcentaje_cumplimiento": 96
+     },
+     "controles": [
+      {
+       "id": "AWS-RED-01",
+       "hallazgo": "H-05",
+       "control_iso": "A.8.20 Seguridad de redes",
+       "descripcion": "VPC propia inka-vpc con el direccionamiento de la pauta",
+       "esperado": "10.0.0.0/16",
+       "obtenido": "10.0.0.0/16",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "AWS-RED-02",
+       "hallazgo": "H-05",
+       "control_iso": "A.8.22 Segregación de redes",
+       "descripcion": "Subred pública (web) y privada (BD) separadas",
+       "esperado": "10.0.1.0/24 y 10.0.2.0/24",
+       "obtenido": "10.0.1.0/24,10.0.2.0/24",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "AWS-RED-03",
+       "hallazgo": "H-05",
+       "control_iso": "A.8.22 Segregación de redes",
+       "descripcion": "La instancia de BD está en la subred privada",
+       "esperado": "10.0.2.0/24",
+       "obtenido": "10.0.2.0/24",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "AWS-RED-04",
+       "hallazgo": "H-05",
+       "control_iso": "A.8.22 Segregación de redes",
+       "descripcion": "La subred de la BD no tiene ruta 0.0.0.0/0 (sin salida a Internet)",
+       "esperado": "sin ruta a Internet",
+       "obtenido": "sin ruta a Internet",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "AWS-RED-05",
+       "hallazgo": "H-05",
+       "control_iso": "A.8.20 Seguridad de redes",
+       "descripcion": "La instancia de BD no tiene IP pública",
+       "esperado": "ninguna",
+       "obtenido": "ninguna",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "AWS-COST-01",
+       "hallazgo": "-",
+       "control_iso": "A.5.23 Seguridad en servicios en la nube",
+       "descripcion": "Sin NAT Gateway (fuera de capa gratuita)",
+       "esperado": "0",
+       "obtenido": "0",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "AWS-RED-06",
+       "hallazgo": "H-11",
+       "control_iso": "A.8.13 Respaldo de la información",
+       "descripcion": "Endpoint de S3 para respaldos sin salir a Internet",
+       "esperado": ">= 1",
+       "obtenido": "1",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "AWS-SG-01",
+       "hallazgo": "H-06",
+       "control_iso": "A.8.20 Seguridad de redes",
+       "descripcion": "inka-sg-web solo expone 80 y 443 a Internet",
+       "esperado": "443,80",
+       "obtenido": "443,80",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "AWS-SG-02",
+       "hallazgo": "H-06",
+       "control_iso": "A.8.5 Autenticación segura",
+       "descripcion": "SSH del web solo desde la IP de administración (/32)",
+       "esperado": "una IP /32",
+       "obtenido": "191.126.190.119/32",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "AWS-SG-03",
+       "hallazgo": "H-05",
+       "control_iso": "A.8.20 Seguridad de redes",
+       "descripcion": "inka-sg-db no tiene ninguna regla abierta a Internet",
+       "esperado": "ninguna",
+       "obtenido": "ninguna",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "AWS-SG-04",
+       "hallazgo": "H-05",
+       "control_iso": "A.8.22 Segregación de redes",
+       "descripcion": "3306 (y 22) de la BD solo desde el Security Group web",
+       "esperado": "3306 y 22 desde sg-097e306deb47f9648",
+       "obtenido": "22:sg-097e306deb47f9648 3306:sg-097e306deb47f9648",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "AWS-SG-05",
+       "hallazgo": "H-06",
+       "control_iso": "A.8.20 Seguridad de redes",
+       "descripcion": "Ningún Security Group de la VPC abre 22 o 3306 a 0.0.0.0/0",
+       "esperado": "ninguno",
+       "obtenido": "ninguno",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "AWS-SG-06",
+       "hallazgo": "H-05",
+       "control_iso": "A.8.9 Gestión de la configuración",
+       "descripcion": "Cada instancia tiene asignado SOLO su Security Group",
+       "esperado": "web=sg-097e306deb47f9648 db=sg-0abe1abdb62a172b5",
+       "obtenido": "web=sg-097e306deb47f9648 db=sg-0abe1abdb62a172b5",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "AWS-EC2-IMDS-web",
+       "hallazgo": "H-02",
+       "control_iso": "A.8.9 Gestión de la configuración",
+       "descripcion": "inka-web exige IMDSv2 (protege las credenciales del rol)",
+       "esperado": "required",
+       "obtenido": "required",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "AWS-EC2-IMDS-db",
+       "hallazgo": "H-02",
+       "control_iso": "A.8.9 Gestión de la configuración",
+       "descripcion": "inka-db exige IMDSv2 (protege las credenciales del rol)",
+       "esperado": "required",
+       "obtenido": "required",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "AWS-IAM-01",
+       "hallazgo": "H-02",
+       "control_iso": "A.5.15 Control de acceso",
+       "descripcion": "El web obtiene secretos con un rol de instancia (sin llaves en el servidor)",
+       "esperado": "perfil IAM asociado",
+       "obtenido": "LabInstanceProfile",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "AWS-CIF-01",
+       "hallazgo": "H-11",
+       "control_iso": "A.8.24 Uso de criptografía",
+       "descripcion": "Todos los volúmenes EBS cifrados",
+       "esperado": "0 sin cifrar",
+       "obtenido": "2 volúmenes; sin cifrar: 0",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "AWS-CIF-02",
+       "hallazgo": "H-11",
+       "control_iso": "A.8.24 Uso de criptografía",
+       "descripcion": "Cifrado EBS por defecto activado en la región",
+       "esperado": "true",
+       "obtenido": "true",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "AWS-SEC-01",
+       "hallazgo": "H-02",
+       "control_iso": "A.8.24 Uso de criptografía",
+       "descripcion": "Clave de la BD en Parameter Store cifrada con KMS",
+       "esperado": "SecureString",
+       "obtenido": "SecureString",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "AWS-LOG-01",
+       "hallazgo": "H-12",
+       "control_iso": "A.8.15 Registro de eventos",
+       "descripcion": "CloudTrail inka-trail registrando",
+       "esperado": "true",
+       "obtenido": "true",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "AWS-LOG-02",
+       "hallazgo": "H-12",
+       "control_iso": "A.8.16 Actividades de monitoreo",
+       "descripcion": "CloudTrail multirregión",
+       "esperado": "true",
+       "obtenido": "true",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "AWS-LOG-03",
+       "hallazgo": "H-12",
+       "control_iso": "A.5.33 Protección de los registros",
+       "descripcion": "Validación de integridad de los logs de CloudTrail",
+       "esperado": "true",
+       "obtenido": "true",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "AWS-LOG-04",
+       "hallazgo": "H-12",
+       "control_iso": "A.5.33 Protección de los registros",
+       "descripcion": "Bucket de logs con acceso público bloqueado",
+       "esperado": "true",
+       "obtenido": "true",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "AWS-GOB-01",
+       "hallazgo": "-",
+       "control_iso": "A.5.23 Seguridad en servicios en la nube",
+       "descripcion": "Alerta de presupuesto (AWS Budgets) configurada",
+       "esperado": ">= 1",
+       "obtenido": "1",
+       "resultado": "CUMPLE"
+      },
+      {
+       "id": "AWS-IAM-02",
+       "hallazgo": "-",
+       "control_iso": "A.8.5 Autenticación segura",
+       "descripcion": "MFA en la cuenta root",
+       "esperado": "1",
+       "obtenido": "0",
+       "resultado": "NO CUMPLE"
+      }
+     ]
+    }
+   }
+  ],
+  "excepciones": [
+   {
+    "prueba": "AWS-IAM-02",
+    "control": "8.5",
+    "aprobado_por": "Encargado de seguridad",
+    "vigencia": "Mientras se use AWS Academy Learner Lab",
+    "justificacion": "AWS Academy no entrega acceso a la cuenta root ni permite crear usuarios IAM (captura 01), por lo que no se puede activar MFA. Riesgo aceptado y compensado: sesión federada temporal de 4 horas, CloudTrail multirregión y Budgets. En una cuenta propia se activa MFA en root antes de desplegar."
+   }
+  ],
+  "pruebas_manuales": [
+   {
+    "id": "MAN-NMAP",
+    "hallazgo": "H-05, H-06",
+    "prueba": "nmap -Pn -p 22,80,443,3306 100.25.68.47 (CloudShell)",
+    "resultado": "22 y 3306 filtered; 80 y 443 open",
+    "estado": "CUMPLE"
+   },
+   {
+    "id": "MAN-NC",
+    "hallazgo": "H-05",
+    "prueba": "nc -vz 100.25.68.47 3306",
+    "resultado": "Tiempo de espera agotado",
+    "estado": "CUMPLE"
+   },
+   {
+    "id": "MAN-E2E",
+    "hallazgo": "-",
+    "prueba": "Catálogo, carrito, checkout y conexión a la BD",
+    "resultado": "Pedido #3 registrado (180.000 CLP)",
+    "estado": "CUMPLE"
+   },
+   {
+    "id": "MAN-GRANTS",
+    "hallazgo": "H-04",
+    "prueba": "SHOW GRANTS FOR 'inka_app'@'10.0.1.%'",
+    "resultado": "Solo permisos por tabla sobre inka_db",
+    "estado": "CUMPLE"
+   }
+  ]
+ },
+ "politica": {
+  "general": {
+   "nombre": "Política General de Seguridad de la Información de Empresa INKA",
+   "codigo": "PGSI-INKA-01",
+   "version": "1.0",
+   "aprobacion": "Dirección de Empresa INKA, 2026-12-02",
+   "objetivo": "Proteger la confidencialidad, integridad y disponibilidad de la información de Empresa INKA, en especial los datos personales de sus clientes, en su infraestructura on premise y en AWS, cumpliendo la legislación chilena y la norma ISO/IEC 27001:2022.",
+   "alcance": "Aplica a todo el personal, proveedores y sistemas que tratan información de Empresa INKA: plataforma inka-web, base de datos inka_db, red on premise y la cuenta AWS (us-east-1). Ver módulo Alcance.",
+   "roles": [
+    {
+     "rol": "Dirección",
+     "responsabilidad": "Aprueba la política, asigna recursos y acepta los riesgos residuales (p. ej. MFA root en Academy)."
+    },
+    {
+     "rol": "Encargado de seguridad de la información",
+     "responsabilidad": "Mantiene el SGSI, la SoA y las excepciones; coordina incidentes y notificaciones a ANCI y a la Agencia de Protección de Datos."
+    },
+    {
+     "rol": "Administrador de red",
+     "responsabilidad": "VLAN, router, VPC, subredes y Security Groups bajo mínimo privilegio."
+    },
+    {
+     "rol": "Administrador de sistemas",
+     "responsabilidad": "Parches, endurecimiento de Ubuntu/Apache/PHP, despliegue y respaldos."
+    },
+    {
+     "rol": "Administrador de base de datos",
+     "responsabilidad": "Usuarios y permisos de MariaDB, respaldos cifrados y retención de datos personales."
+    },
+    {
+     "rol": "Desarrollador",
+     "responsabilidad": "Codificación segura, revisión de cambios y pruebas de seguridad antes de cada despliegue."
+    },
+    {
+     "rol": "Usuarios y operadores",
+     "responsabilidad": "Cumplir la política, proteger sus credenciales y reportar eventos de seguridad."
+    }
+   ],
+   "marco_normativo": [
+    {
+     "norma": "ISO/IEC 27001:2022",
+     "uso": "Requisitos del SGSI (cláusulas 4 a 10) y controles del Anexo A usados en la SoA."
+    },
+    {
+     "norma": "ISO/IEC 27002:2022",
+     "uso": "Guía de implementación de cada control seleccionado (93 controles en 4 temas)."
+    },
+    {
+     "norma": "NIST CSF 2.0",
+     "uso": "Funciones Gobernar, Identificar, Proteger, Detectar, Responder y Recuperar para organizar los lineamientos."
+    },
+    {
+     "norma": "Ley 21.663 Marco de Ciberseguridad",
+     "uso": "Gestión y reporte de incidentes a la ANCI (alerta temprana en 3 horas, segundo informe en 72 horas, informe final en 15 días) como buena práctica, aunque INKA no sea servicio esencial."
+    },
+    {
+     "norma": "Ley 21.719 Protección de Datos Personales",
+     "uso": "Licitud, finalidad, proporcionalidad y seguridad de los datos de clientes; notificación de vulneraciones a la Agencia de Protección de Datos y a los titulares. Vigente desde el 1 de diciembre de 2026."
+    }
+   ],
+   "lineamientos": [
+    {
+     "funcion": "Gobernar (GV)",
+     "texto": "La seguridad se gestiona con un SGSI, una SoA y esta política, revisados por la dirección.",
+     "controles": [
+      "5.1",
+      "5.2",
+      "5.4"
+     ],
+     "hallazgos": []
+    },
+    {
+     "funcion": "Identificar (ID)",
+     "texto": "Todo activo se inventaría con responsable y clasificación; las vulnerabilidades se registran como hallazgos H-XX con evidencia.",
+     "controles": [
+      "5.9",
+      "5.12",
+      "8.8"
+     ],
+     "hallazgos": [
+      "H-01",
+      "H-05"
+     ]
+    },
+    {
+     "funcion": "Proteger (PR)",
+     "texto": "Acceso con mínimo privilegio y MFA; secretos fuera del código; cifrado en tránsito y en reposo; segmentación de redes.",
+     "controles": [
+      "5.15",
+      "5.17",
+      "8.2",
+      "8.5",
+      "8.20",
+      "8.22",
+      "8.24"
+     ],
+     "hallazgos": [
+      "H-02",
+      "H-03",
+      "H-04",
+      "H-06",
+      "H-07",
+      "H-11"
+     ]
+    },
+    {
+     "funcion": "Detectar (DE)",
+     "texto": "Toda acción administrativa queda registrada (CloudTrail y registro_auditoria) y se revisa periódicamente.",
+     "controles": [
+      "8.15",
+      "8.16"
+     ],
+     "hallazgos": [
+      "H-12"
+     ]
+    },
+    {
+     "funcion": "Responder (RS)",
+     "texto": "Los incidentes se contienen, se documentan y se notifican según la Ley 21.663 y la Ley 21.719.",
+     "controles": [
+      "5.24",
+      "5.26",
+      "5.28"
+     ],
+     "hallazgos": [
+      "H-12"
+     ]
+    },
+    {
+     "funcion": "Recuperar (RC)",
+     "texto": "Respaldos cifrados de inka_db y snapshots EBS permiten restaurar el servicio.",
+     "controles": [
+      "5.30",
+      "8.13"
+     ],
+     "hallazgos": [
+      "H-11"
+     ]
+    }
+   ],
+   "sanciones": "El incumplimiento de esta política se trata según el proceso disciplinario (control 6.4) y el Reglamento Interno: amonestación verbal, amonestación escrita y término del contrato según la gravedad, sin perjuicio de las responsabilidades civiles y penales (Ley 21.459 de delitos informáticos y Ley 21.719). Los proveedores responden según sus contratos.",
+   "revision": "Revisión anual por la dirección, y además ante un incidente grave, un cambio de arquitectura (p. ej. nueva migración), un cambio legal o un resultado NO CUMPLE en la verificación automatizada. Cada revisión queda versionada en el repositorio GitHub."
+  },
+  "especificas": [
+   {
+    "nombre": "Política específica de seguridad on premise",
+    "codigo": "PE-INKA-ONP-01",
+    "objetivo": "Asegurar la red y los servidores on premise de Empresa INKA mientras operan y durante su retiro.",
+    "alcance": "Router de borde, switches, VLAN 10/20/99/100, servidor web 200.100.0.1, BD 200.100.0.3, servidor de archivos 192.168.20.10 y estaciones de trabajo.",
+    "lineamientos": [
+     {
+      "texto": "Segmentación: la base de datos no puede compartir la DMZ con el servidor web; debe ir a una VLAN interna sin enrutamiento desde Internet.",
+      "hallazgos": [
+       "H-05"
+      ],
+      "controles": [
+       "8.20",
+       "8.22"
+      ]
+     },
+     {
+      "texto": "SSH solo desde la VLAN de administración y con llave; prohibido exponer 22 o 3306 a Internet en el NAT del router.",
+      "hallazgos": [
+       "H-06"
+      ],
+      "controles": [
+       "8.20",
+       "8.5"
+      ]
+     },
+     {
+      "texto": "Ningún respaldo, archivo .bak, .sql o de configuración se guarda bajo la raíz web.",
+      "hallazgos": [
+       "H-01"
+      ],
+      "controles": [
+       "8.9",
+       "8.12"
+      ]
+     },
+     {
+      "texto": "Credenciales fuera del código y cambio inmediato de cuentas por defecto (cisco/cisco).",
+      "hallazgos": [
+       "H-01",
+       "H-02"
+      ],
+      "controles": [
+       "5.17"
+      ]
+     },
+     {
+      "texto": "Usuarios de BD con mínimo privilegio y origen restringido; prohibido GRANT ALL o el host '%'.",
+      "hallazgos": [
+       "H-04"
+      ],
+      "controles": [
+       "8.2",
+       "5.18"
+      ]
+     },
+     {
+      "texto": "Todo servicio web publicado solo en HTTPS.",
+      "hallazgos": [
+       "H-07"
+      ],
+      "controles": [
+       "8.24",
+       "8.21"
+      ]
+     },
+     {
+      "texto": "Discos de servidores con datos personales cifrados; borrado seguro al retirarse (7.14).",
+      "hallazgos": [
+       "H-11"
+      ],
+      "controles": [
+       "8.24",
+       "7.14"
+      ]
+     },
+     {
+      "texto": "Registros de acceso de router, servidores y aplicación centralizados y conservados al menos 12 meses.",
+      "hallazgos": [
+       "H-12"
+      ],
+      "controles": [
+       "8.15"
+      ]
+     },
+     {
+      "texto": "Seguridad física de la sala de servidores: acceso controlado y registrado.",
+      "hallazgos": [],
+      "controles": [
+       "7.1",
+       "7.2"
+      ]
+     }
+    ]
+   },
+   {
+    "nombre": "Política específica de seguridad on cloud (AWS)",
+    "codigo": "PE-INKA-CLD-01",
+    "objetivo": "Operar la plataforma de Empresa INKA en AWS de forma segura bajo el Modelo de Responsabilidad Compartida.",
+    "alcance": "Cuenta AWS, región us-east-1, VPC inka-vpc, EC2 inka-web e inka-db, EBS, Parameter Store, CloudTrail y Budgets.",
+    "lineamientos": [
+     {
+      "texto": "IAM: identidades individuales, sin llaves de acceso de larga duración; los servidores usan roles de instancia con IMDSv2.",
+      "hallazgos": [
+       "H-02"
+      ],
+      "controles": [
+       "5.15",
+       "5.16",
+       "8.9"
+      ]
+     },
+     {
+      "texto": "MFA obligatorio en la cuenta root y en todo usuario con consola; root sin llaves de acceso. Excepción registrada para AWS Academy.",
+      "hallazgos": [],
+      "controles": [
+       "8.5"
+      ]
+     },
+     {
+      "texto": "Mínimo privilegio: el rol web solo lee /inka/db/password; inka_app solo SELECT/INSERT/UPDATE por tabla.",
+      "hallazgos": [
+       "H-04"
+      ],
+      "controles": [
+       "8.2",
+       "5.18"
+      ]
+     },
+     {
+      "texto": "Segmentación: web en subred pública 10.0.1.0/24, BD en subred privada 10.0.2.0/24 sin IP pública ni ruta a Internet.",
+      "hallazgos": [
+       "H-05"
+      ],
+      "controles": [
+       "8.22",
+       "8.27"
+      ]
+     },
+     {
+      "texto": "Security Groups: web 80/443 desde Internet y 22 solo /32; BD 3306 y 22 solo desde el Security Group web. Ninguna regla 0.0.0.0/0 a 22 o 3306.",
+      "hallazgos": [
+       "H-05",
+       "H-06"
+      ],
+      "controles": [
+       "8.20"
+      ]
+     },
+     {
+      "texto": "Criptografía: TLS 1.2+ con HSTS, EBS cifrado y cifrado por defecto activo, secretos como SecureString (KMS).",
+      "hallazgos": [
+       "H-07",
+       "H-11",
+       "H-02"
+      ],
+      "controles": [
+       "8.24"
+      ]
+     },
+     {
+      "texto": "Trazabilidad: CloudTrail multirregión con validación de integridad y bucket privado, nunca desactivado.",
+      "hallazgos": [
+       "H-12"
+      ],
+      "controles": [
+       "8.15",
+       "5.33"
+      ]
+     },
+     {
+      "texto": "Compliance-as-Code: auditoria_aws.sh y verificar_web.sh se ejecutan antes de cada entrega y tras cada cambio; todo NO CUMPLE se remedia o se documenta como excepción.",
+      "hallazgos": [],
+      "controles": [
+       "5.36",
+       "8.29"
+      ]
+     },
+     {
+      "texto": "Costos: Budgets activo y solo servicios de capa gratuita (sin NAT Gateway ni ALB).",
+      "hallazgos": [],
+      "controles": [
+       "5.23"
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

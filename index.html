@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gobernanza INKA</title>
+<meta name="description" content="Sistema de gobernanza activa y cumplimiento (Compliance-as-Code) de la migración segura de Empresa INKA a AWS.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23163a5f'/%3E%3Cpath d='M16 6l8 3v6c0 5-3.4 9-8 11-4.6-2-8-6-8-11V9z' fill='%23f2b134'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/estilos.css">
+</head>
+<body>
+<header class="barra">
+  <button class="menu-btn" id="menuBtn" aria-label="Abrir menú">☰</button>
+  <div class="marca">
+    <span class="logo" aria-hidden="true"></span>
+    <div>
+      <strong>Gobernanza INKA</strong>
+      <small>Migración segura a AWS · Compliance-as-Code</small>
+    </div>
+  </div>
+  <div class="acciones">
+    <span id="estadoGuardado" class="guardado" title="Los cambios se guardan en este navegador">Guardado</span>
+    <button id="btnExportar" class="btn sec">Exportar JSON</button>
+    <label class="btn sec">Importar JSON<input type="file" id="inImportar" accept=".json,application/json" hidden></label>
+  </div>
+</header>
+<div class="cuerpo">
+  <nav class="lateral" id="lateral" aria-label="Módulos">
+    <a href="#resumen" data-m="resumen">Panel de resumen</a>
+    <a href="#alcance" data-m="alcance">Alcance del SGSI</a>
+    <a href="#inventario" data-m="inventario">Inventario de activos</a>
+    <a href="#hallazgos" data-m="hallazgos">Auditoría técnica de brechas</a>
+    <a href="#matriz" data-m="matriz">Responsabilidad compartida</a>
+    <a href="#soa" data-m="soa">Declaración de Aplicabilidad</a>
+    <a href="#migracion" data-m="migracion">Migración</a>
+    <a href="#verificacion" data-m="verificacion">Verificación automatizada</a>
+    <a href="#politica" data-m="politica">Política de seguridad</a>
+    <a href="#documento" data-m="documento">Documento PDF</a>
+    <div class="pie-nav">
+      <button id="btnRestaurar" class="enlace">Restaurar datos del repositorio</button>
+    </div>
+  </nav>
+  <main id="vista" tabindex="-1"><p class="cargando">Cargando proyecto…</p></main>
+</div>
+<dialog id="dlg">
+  <form method="dialog" id="dlgForm">
+    <h3 id="dlgTitulo"></h3>
+    <div id="dlgCampos"></div>
+    <menu>
+      <button value="cancel" class="btn sec" formnovalidate>Cancelar</button>
+      <button value="ok" class="btn">Guardar</button>
+    </menu>
+  </form>
+</dialog>
+<script src="vendor/jspdf.umd.min.js"></script>
+<script src="vendor/jspdf.plugin.autotable.min.js"></script>
+<script src="js/catalogo-iso.js"></script>
+<script src="js/app.js"></script>
+<script src="js/documento.js"></script>
+</body>
+</html>
